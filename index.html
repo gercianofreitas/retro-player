@@ -130,6 +130,20 @@ async function zipInnerExt(f) {   // lê o nome do 1º arquivo dentro do .zip
   const name = new TextDecoder().decode(b.subarray(30, 30 + n));
   return name.split('.').pop().toLowerCase();
 }
+async function unzipFirst(bytes) {   // extrai o 1º arquivo de um .zip (método 0 ou 8) no próprio navegador
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (dv.getUint32(0, true) !== 0x04034b50) return bytes;
+  const method = dv.getUint16(8, true), csize = dv.getUint32(18, true);
+  const n = dv.getUint16(26, true), m = dv.getUint16(28, true), start = 30 + n + m;
+  if (method === 0) return bytes.subarray(start, start + csize);
+  if (method !== 8) throw new Error('Compressão do zip não suportada.');
+  let end = start + csize;
+  if (!csize) { // tamanho no descritor de dados: usa o resto do arquivo
+    end = bytes.length;
+  }
+  const ds = new Blob([bytes.subarray(start, end)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return new Uint8Array(await new Response(ds).arrayBuffer());
+}
 async function setRom(f) {
   romFile = f;
   let ext = f.name.split('.').pop().toLowerCase();
@@ -246,6 +260,7 @@ $('#play').onclick = async () => {
     let data = new Uint8Array(await romFile.arrayBuffer());
     const pf = $('#patch').files[0];
     if (pf) {
+      data = await unzipFirst(data);   // patch só funciona sobre a ROM pura, não sobre o zip
       const p = new Uint8Array(await pf.arrayBuffer());
       const sig = String.fromCharCode(...p.subarray(0,5));
       if (sig === 'PATCH') data = applyIPS(data, p);
