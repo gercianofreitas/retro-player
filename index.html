@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Retro Player</title>
+<style>
+  :root { --bg:#0f1115; --card:#1a1d24; --line:#2b303b; --txt:#e8eaf0; --mut:#9aa3b2; --acc:#5b8cff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--txt); font:16px/1.4 system-ui,sans-serif; }
+  header { padding:12px 16px; border-bottom:1px solid var(--line); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:18px; margin:0; }
+  .pad { font-size:13px; color:var(--mut); }
+  .pad b { color:#5fd38a; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  label { display:block; font-size:13px; color:var(--mut); margin:10px 0 4px; }
+  select, input[type=file] { width:100%; padding:10px; background:#11141a; color:var(--txt); border:1px solid var(--line); border-radius:8px; font-size:15px; }
+  button { background:var(--acc); color:#fff; border:0; border-radius:10px; padding:12px 18px; font-size:16px; cursor:pointer; }
+  button.sec { background:#2b303b; }
+  button:disabled { opacity:.5; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:14px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
+  @media (max-width:700px){ .grid{ grid-template-columns:1fr; } }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:22px; text-align:center; color:var(--mut); }
+  #drop.over { border-color:var(--acc); color:var(--txt); }
+  #stage { display:none; }
+  #wrap { position:relative; width:100%; aspect-ratio:4/3; max-height:78vh; background:#000; border-radius:10px; overflow:hidden; }
+  #game { width:100%; height:100%; }
+  #ov { position:absolute; inset:0; pointer-events:none; }
+  #ov div { position:absolute; background:rgba(0,0,0,.88); color:#ffe27a; font:600 13px/1.15 system-ui; padding:1px 3px; border-radius:3px; overflow:hidden; }
+  #log { font-size:13px; color:var(--mut); white-space:pre-wrap; margin-top:8px; }
+  #list { margin-top:8px; font-size:14px; }
+  #list p { margin:4px 0; padding:6px 8px; background:#11141a; border-radius:6px; }
+  #list small { color:var(--mut); display:block; }
+  .chk { display:flex; align-items:center; gap:6px; font-size:14px; color:var(--mut); }
+</style>
+</head>
+<body>
+<header>
+  <h1>🎮 Retro Player</h1>
+  <span class="pad" id="padinfo">Controle: nenhum detectado (aperte um botão)</span>
+</header>
+<main>
+
+<section class="card" id="setup">
+  <div id="drop">Arraste a ROM aqui ou escolha o arquivo abaixo</div>
+  <label>ROM (.sfc .smc .md .gen .sms .gg .z64 .n64 .v64 .nes .gb .gbc .gba .pce ou .zip)</label>
+  <input type="file" id="rom">
+  <div class="grid">
+    <div>
+      <label>Sistema (detectado pela extensão; ajuste se for .bin ou .zip)</label>
+      <select id="core">
+        <option value="">Detectar automaticamente</option>
+        <option value="snes">Super Nintendo</option>
+        <option value="segaMD">Mega Drive / Genesis</option>
+        <option value="segaMS">Master System</option>
+        <option value="segaGG">Game Gear</option>
+        <option value="n64">Nintendo 64</option>
+        <option value="nes">NES / Famicom</option>
+        <option value="gb">Game Boy / Color</option>
+        <option value="gba">Game Boy Advance</option>
+        <option value="pce">PC Engine / TurboGrafx</option>
+      </select>
+    </div>
+    <div>
+      <label>Patch de tradução (opcional: .ips ou .bps)</label>
+      <input type="file" id="patch" accept=".ips,.bps">
+    </div>
+  </div>
+  <div class="row">
+    <button id="play" disabled>Jogar</button>
+    <span id="log"></span>
+  </div>
+</section>
+
+<section class="card" id="stage">
+  <div id="wrap"><div id="game"></div><div id="ov"></div></div>
+  <div class="row">
+    <button id="tr">Traduzir tela (OCR)</button>
+    <label class="chk"><input type="checkbox" id="auto"> automático a cada 4 s</label>
+    <select id="srcLang" style="width:auto">
+      <option value="eng">Inglês → PT-BR</option>
+      <option value="jpn">Japonês → PT-BR</option>
+      <option value="spa">Espanhol → PT-BR</option>
+      <option value="fra">Francês → PT-BR</option>
+      <option value="deu">Alemão → PT-BR</option>
+      <option value="ita">Italiano → PT-BR</option>
+    </select>
+    <button class="sec" id="clr">Limpar</button>
+    <button class="sec" id="swap">Trocar jogo</button>
+  </div>
+  <div id="log2" class="pad" style="margin-top:8px"></div>
+  <div id="list"></div>
+</section>
+
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const EXT = {
+  sfc:'snes', smc:'snes', swc:'snes', fig:'snes',
+  md:'segaMD', gen:'segaMD', smd:'segaMD',
+  sms:'segaMS', gg:'segaGG',
+  z64:'n64', n64:'n64', v64:'n64',
+  nes:'nes', gb:'gb', gbc:'gb', gba:'gba', pce:'pce'
+};
+
+/* ---------- Controle ---------- */
+function updPad() {
+  const g = [...(navigator.getGamepads?.() || [])].find(x => x);
+  $('#padinfo').innerHTML = g ? `Controle: <b>${g.id.slice(0,48)}</b>` : 'Controle: nenhum detectado (aperte um botão)';
+}
+addEventListener('gamepadconnected', updPad);
+addEventListener('gamepaddisconnected', updPad);
+
+/* ---------- Seleção de arquivos ---------- */
+let romFile = null;
+async function zipInnerExt(f) {   // lê o nome do 1º arquivo dentro do .zip
+  const b = new Uint8Array(await f.slice(0, 300).arrayBuffer());
+  if (b[0] !== 0x50 || b[1] !== 0x4b) return null;
+  const n = b[26] | (b[27] << 8);
+  const name = new TextDecoder().decode(b.subarray(30, 30 + n));
+  return name.split('.').pop().toLowerCase();
+}
+async function setRom(f) {
+  romFile = f;
+  let ext = f.name.split('.').pop().toLowerCase();
+  if (ext === 'zip') ext = await zipInnerExt(f) || ext;
+  if (EXT[ext]) $('#core').value = EXT[ext];
+  $('#play').disabled = false;
+  $('#log').textContent = `ROM: ${f.name} (${(f.size/1048576).toFixed(2)} MB)`;
+}
+$('#rom').onchange = e => e.target.files[0] && setRom(e.target.files[0]);
+const drop = $('#drop');
+['dragover','dragenter'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave','drop'].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', e => e.dataTransfer.files[0] && setRom(e.dataTransfer.files[0]));
+
+/* ---------- Patches IPS / BPS ---------- */
+function crc32(buf) {
+  let c, crc = ~0;
+  for (let n = 0; n < buf.length; n++) {
+    c = (crc ^ buf[n]) & 0xff;
+    for (let k = 0; k < 8; k++) c = c & 1 ? (c >>> 1) ^ 0xedb88320 : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (~crc) >>> 0;
+}
+function applyIPS(rom, p) {
+  let pos = 5, out = new Uint8Array(rom), size = rom.length;
+  const grow = n => { if (n > out.length) { const t = new Uint8Array(n); t.set(out); out = t; } };
+  while (pos < p.length) {
+    if (p[pos]===0x45 && p[pos+1]===0x4f && p[pos+2]===0x46 && pos+3 >= p.length - 3) { pos += 3; break; }
+    const off = (p[pos]<<16)|(p[pos+1]<<8)|p[pos+2]; pos += 3;
+    let len = (p[pos]<<8)|p[pos+1]; pos += 2;
+    if (len === 0) {
+      len = (p[pos]<<8)|p[pos+1]; const v = p[pos+2]; pos += 3;
+      grow(off+len); out.fill(v, off, off+len);
+    } else { grow(off+len); out.set(p.subarray(pos, pos+len), off); pos += len; }
+  }
+  if (pos + 3 <= p.length) { const t = (p[pos]<<16)|(p[pos+1]<<8)|p[pos+2]; out = out.slice(0, t); }
+  return out;
+}
+function applyBPS(src, p) {
+  let pos = 4;
+  const rv = () => { let d = 0, s = 1; for (;;) { const x = p[pos++]; d += (x & 0x7f) * s; if (x & 0x80) break; s *= 128; d += s; } return d; };
+  const srcSize = rv(), tgtSize = rv(), meta = rv(); pos += meta;
+  if (srcSize !== src.length) throw new Error(`Este patch espera uma ROM de ${srcSize} bytes (a sua tem ${src.length}). Versão/região diferente.`);
+  const end = p.length - 12, out = new Uint8Array(tgtSize);
+  let o = 0, sRel = 0, tRel = 0;
+  while (pos < end) {
+    const cmd = rv(), len = (cmd >> 2) + 1, mode = cmd & 3;
+    if (mode === 0) { for (let i = 0; i < len; i++) { out[o] = src[o]; o++; } }
+    else if (mode === 1) { for (let i = 0; i < len; i++) out[o++] = p[pos++]; }
+    else {
+      const d = rv(), off = (d & 1 ? -1 : 1) * (d >> 1);
+      if (mode === 2) { sRel += off; for (let i = 0; i < len; i++) out[o++] = src[sRel++]; }
+      else { tRel += off; for (let i = 0; i < len; i++) out[o++] = out[tRel++]; }
+    }
+  }
+  const dv = new DataView(p.buffer, p.byteOffset + p.length - 12);
+  if (dv.getUint32(0, true) !== crc32(src)) console.warn('CRC da ROM original difere do esperado pelo patch.');
+  return out;
+}
+
+/* ---------- Iniciar emulador ---------- */
+$('#play').onclick = async () => {
+  try {
+    const core = $('#core').value;
+    if (!core) { $('#log').textContent = 'Escolha o sistema.'; return; }
+    let data = new Uint8Array(await romFile.arrayBuffer());
+    const pf = $('#patch').files[0];
+    if (pf) {
+      const p = new Uint8Array(await pf.arrayBuffer());
+      const sig = String.fromCharCode(...p.subarray(0,5));
+      if (sig === 'PATCH') data = applyIPS(data, p);
+      else if (sig.startsWith('BPS1')) data = applyBPS(data, p);
+      else throw new Error('Patch não reconhecido (use .ips ou .bps).');
+      $('#log').textContent = 'Patch de tradução aplicado.';
+    }
+    const url = URL.createObjectURL(new Blob([data]));
+    $('#setup').style.display = 'none';
+    $('#stage').style.display = 'block';
+    window.EJS_player = '#game';
+    window.EJS_core = core;
+    window.EJS_gameUrl = url;
+    window.EJS_gameName = romFile.name.replace(/\.[^.]+$/, '') + (pf ? ' [traduzido]' : '');
+    window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+    window.EJS_startOnLoaded = true;
+    window.EJS_language = 'pt-BR';
+    window.EJS_color = '#5b8cff';
+    const s = document.createElement('script');
+    s.src = window.EJS_pathtodata + 'loader.js';
+    document.body.appendChild(s);
+  } catch (e) { $('#log').textContent = 'Erro: ' + e.message; }
+};
+$('#swap').onclick = () => location.reload();
+
+/* ---------- Tradução da tela (OCR + tradução) ---------- */
+const TR = { eng:'en', jpn:'ja', spa:'es', fra:'fr', deu:'de', ita:'it' };
+let worker = null, workerLang = null, busy = false, lastSig = null;
+const translators = {};
+
+async function ensureOCR(lang) {
+  if (!window.Tesseract) {
+    await new Promise((res, rej) => {
+      const s = document.createElement('script');
+      s.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      s.onload = res; s.onerror = () => rej(new Error('Não consegui carregar o OCR (precisa de internet).'));
+      document.head.appendChild(s);
+    });
+  }
+  if (worker && workerLang === lang) return worker;
+  if (worker) await worker.terminate();
+  worker = await Tesseract.createWorker(lang); workerLang = lang;
+  return worker;
+}
+async function translate(text, lang) {
+  const from = TR[lang];
+  if ('Translator' in self) {
+    try {
+      const av = await Promise.race([Translator.availability({ sourceLanguage: from, targetLanguage: 'pt' }), new Promise(r => setTimeout(() => r('timeout'), 2500))]);
+      if (av === 'available') {   // só usa o tradutor do navegador se o modelo já estiver instalado
+        if (!translators[from]) translators[from] = await Translator.create({ sourceLanguage: from, targetLanguage: 'pt' });
+        return await translators[from].translate(text);
+      }
+    } catch (e) { /* cai no serviço online */ }
+  }
+  const r = await fetch(`https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=${from}|pt-BR`);
+  const j = await r.json();
+  return j.responseData?.translatedText || text;
+}
+async function grabFrame() {
+  const emu = window.EJS_emulator;
+  try {
+    const shot = await emu?.gameManager?.screenshot?.();
+    if (shot && shot.length) return await createImageBitmap(new Blob([shot]));
+  } catch (e) {}
+  const cv = document.querySelector('#game canvas');
+  if (cv && cv.width) return await createImageBitmap(cv);
+  throw new Error('Não consegui capturar a imagem do jogo.');
+}
+async function doTranslate() {
+  if (busy) return; busy = true;
+  const log = $('#log2');
+  try {
+    const lang = $('#srcLang').value;
+    log.textContent = 'Capturando tela...';
+    const bmp = await grabFrame();
+    const k = 3, c = document.createElement('canvas');   // amplia p/ melhorar OCR de fontes pequenas
+    c.width = bmp.width * k; c.height = bmp.height * k;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false; g.drawImage(bmp, 0, 0, c.width, c.height);
+    log.textContent = 'Reconhecendo texto (OCR)...';
+    const w = await ensureOCR(lang);
+    const { data } = await w.recognize(c);
+    const lines = data.lines.filter(l => l.confidence > 55 && l.text.trim().length > 1);
+    const sig = lines.map(l => l.text.trim()).join('|');
+    if (sig === lastSig) { log.textContent = 'Sem mudança no texto.'; return; }
+    lastSig = sig;
+    log.textContent = `Traduzindo ${lines.length} linha(s)...`;
+    const cvEl = document.querySelector('#game canvas') || $('#game');
+    const wrapR = $('#wrap').getBoundingClientRect(), cR = cvEl.getBoundingClientRect();
+    const sx = cR.width / c.width, sy = cR.height / c.height;
+    $('#ov').innerHTML = ''; $('#list').innerHTML = '';
+    for (const l of lines) {
+      const orig = l.text.trim().replace(/\s+/g, ' ');
+      const pt = await translate(orig, lang);
+      const d = document.createElement('div');
+      d.textContent = pt;
+      d.style.left = (cR.left - wrapR.left + l.bbox.x0 * sx) + 'px';
+      d.style.top = (cR.top - wrapR.top + l.bbox.y0 * sy) + 'px';
+      d.style.minWidth = ((l.bbox.x1 - l.bbox.x0) * sx) + 'px';
+      d.style.minHeight = ((l.bbox.y1 - l.bbox.y0) * sy) + 'px';
+      $('#ov').appendChild(d);
+      const p = document.createElement('p'); p.innerHTML = `<small></small>`; p.firstChild.textContent = orig;
+      p.append(pt); $('#list').appendChild(p);
+    }
+    log.textContent = lines.length ? 'Pronto.' : 'Nenhum texto reconhecido nesta tela.';
+  } catch (e) { log.textContent = 'Erro: ' + e.message; }
+  finally { busy = false; }
+}
+$('#tr').onclick = doTranslate;
+$('#clr').onclick = () => { $('#ov').innerHTML = ''; $('#list').innerHTML = ''; lastSig = null; };
+let timer = null;
+$('#auto').onchange = e => { clearInterval(timer); if (e.target.checked) timer = setInterval(doTranslate, 4000); };
+</script>
+</body>
+</html>
