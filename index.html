@@ -29,6 +29,10 @@
   #game { width:100%; height:100%; }
   #ov { position:absolute; inset:0; pointer-events:none; }
   #ov div { position:absolute; background:rgba(0,0,0,.88); color:#ffe27a; font:600 13px/1.15 system-ui; padding:1px 3px; border-radius:3px; overflow:hidden; }
+  .gi { display:flex; align-items:center; gap:8px; padding:8px 10px; background:#11141a; border-radius:8px; margin-bottom:6px; }
+  .gi span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .gi small { color:var(--mut); }
+  .gi button { padding:8px 14px; font-size:14px; }
   #log { font-size:13px; color:var(--mut); white-space:pre-wrap; margin-top:8px; }
   #list { margin-top:8px; font-size:14px; }
   #list p { margin:4px 0; padding:6px 8px; background:#11141a; border-radius:6px; }
@@ -44,6 +48,8 @@
 <main>
 
 <section class="card" id="setup">
+  <h2 style="font-size:16px;margin:0 0 8px">Biblioteca (guardada neste aparelho)</h2>
+  <div id="lib" style="margin-bottom:16px"></div>
   <div id="drop">Arraste a ROM aqui ou escolha o arquivo abaixo</div>
   <label>ROM (.sfc .smc .md .gen .sms .gg .z64 .n64 .v64 .nes .gb .gbc .gba .pce ou .zip)</label>
   <input type="file" id="rom">
@@ -70,6 +76,7 @@
   </div>
   <div class="row">
     <button id="play" disabled>Jogar</button>
+    <label class="chk"><input type="checkbox" id="save" checked> salvar na biblioteca</label>
     <span id="log"></span>
   </div>
 </section>
@@ -185,6 +192,53 @@ function applyBPS(src, p) {
 }
 
 /* ---------- Iniciar emulador ---------- */
+/* ---------- Biblioteca (IndexedDB) ---------- */
+const DB = new Promise((res, rej) => {
+  const r = indexedDB.open('retro-player', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('roms', { keyPath: 'id', autoIncrement: true });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+});
+const tx = async (mode, fn) => { const db = await DB; return new Promise((res, rej) => {
+  const t = db.transaction('roms', mode), q = fn(t.objectStore('roms'));
+  t.oncomplete = () => res(q?.result); t.onerror = () => rej(t.error); }); };
+const libAll = () => tx('readonly', s => s.getAll());
+const libPut = rec => tx('readwrite', s => s.put(rec));
+const libDel = id => tx('readwrite', s => s.delete(id));
+async function renderLib() {
+  const items = await libAll().catch(() => []);
+  const box = $('#lib');
+  if (!items.length) { box.innerHTML = '<span class="pad">Nenhum jogo salvo ainda. Escolha uma ROM abaixo e ela fica aqui.</span>'; return; }
+  box.innerHTML = '';
+  for (const it of items.sort((a, b) => a.name.localeCompare(b.name))) {
+    const d = document.createElement('div'); d.className = 'gi';
+    const n = document.createElement('span'); n.textContent = it.name;
+    const sm = document.createElement('small'); sm.textContent = ` ${it.core} · ${(it.blob.size/1048576).toFixed(1)} MB`; n.append(sm);
+    const bp = document.createElement('button'); bp.textContent = 'Jogar'; bp.onclick = async () => launch(new Uint8Array(await it.blob.arrayBuffer()), it.core, it.name);
+    const bd = document.createElement('button'); bd.className = 'sec'; bd.textContent = 'Excluir';
+    bd.onclick = async () => { if (confirm(`Excluir "${it.name}" da biblioteca?`)) { await libDel(it.id); renderLib(); } };
+    d.append(n, bp, bd); box.append(d);
+  }
+}
+renderLib();
+navigator.storage?.persist?.();
+
+/* ---------- Iniciar emulador ---------- */
+function launch(data, core, name) {
+  const url = URL.createObjectURL(new Blob([data]));
+  $('#setup').style.display = 'none';
+  $('#stage').style.display = 'block';
+  window.EJS_player = '#game';
+  window.EJS_core = core;
+  window.EJS_gameUrl = url;
+  window.EJS_gameName = name;
+  window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
+  window.EJS_startOnLoaded = true;
+  window.EJS_language = 'pt-BR';
+  window.EJS_color = '#5b8cff';
+  const s = document.createElement('script');
+  s.src = window.EJS_pathtodata + 'loader.js';
+  document.body.appendChild(s);
+}
 $('#play').onclick = async () => {
   try {
     const core = $('#core').value;
@@ -197,22 +251,13 @@ $('#play').onclick = async () => {
       if (sig === 'PATCH') data = applyIPS(data, p);
       else if (sig.startsWith('BPS1')) data = applyBPS(data, p);
       else throw new Error('Patch não reconhecido (use .ips ou .bps).');
-      $('#log').textContent = 'Patch de tradução aplicado.';
     }
-    const url = URL.createObjectURL(new Blob([data]));
-    $('#setup').style.display = 'none';
-    $('#stage').style.display = 'block';
-    window.EJS_player = '#game';
-    window.EJS_core = core;
-    window.EJS_gameUrl = url;
-    window.EJS_gameName = romFile.name.replace(/\.[^.]+$/, '') + (pf ? ' [traduzido]' : '');
-    window.EJS_pathtodata = 'https://cdn.emulatorjs.org/stable/data/';
-    window.EJS_startOnLoaded = true;
-    window.EJS_language = 'pt-BR';
-    window.EJS_color = '#5b8cff';
-    const s = document.createElement('script');
-    s.src = window.EJS_pathtodata + 'loader.js';
-    document.body.appendChild(s);
+    const name = romFile.name.replace(/\.[^.]+$/, '') + (pf ? ' [traduzido]' : '');
+    if ($('#save').checked) {
+      // .zip patchado não faz sentido; com patch salva a ROM já modificada (sem compactação)
+      await libPut({ name, core, blob: new Blob([data]), added: Date.now() });
+    }
+    launch(data, core, name);
   } catch (e) { $('#log').textContent = 'Erro: ' + e.message; }
 };
 $('#swap').onclick = () => location.reload();
